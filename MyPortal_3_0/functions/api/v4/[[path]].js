@@ -4,7 +4,23 @@ const b64=x=>btoa(String.fromCharCode(...new Uint8Array(x))).replace(/=/g,"").re
 const un64=x=>Uint8Array.from(atob(x.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((x.length+3)%4)),c=>c.charCodeAt(0));
 async function hk(env){if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)throw Error("SESSION_SECRET missing");return crypto.subtle.importKey("raw",E.encode(env.SESSION_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"])}
 async function issue(env,p){const a=b64(E.encode(JSON.stringify({...p,exp:Date.now()+86400000})));return a+"."+b64(await crypto.subtle.sign("HMAC",await hk(env),E.encode(a)))}
-async function sess(req,env){const c=(req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("mp4="));if(!c)return null;try{const z=c.slice(4).split("."),k=await hk(env);if(!await crypto.subtle.verify("HMAC",k,un64(z[1]),E.encode(z[0])))return null;const p=JSON.parse(D.decode(un64(z[0])));return p.exp>Date.now()?p:null}catch{return null}}
+async function sess(req,env){
+  const path=new URL(req.url).pathname;
+  const diagnostic=env.CF_PAGES_BRANCH==="myportal-4.0"&&/\/api\/v4\/(?:me|admin\/login|__diag\/pbkdf2)$/.test(path);
+  const log=(reason)=>{if(diagnostic)console.error("[MyPortal session diagnostic]",{path,reason,hasCookie:!!(req.headers.get("Cookie")||"").length})};
+  const c=(req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("mp4="));
+  if(!c){log("cookie_missing");return null}
+  try{
+    const z=c.slice(4).split(".");
+    if(z.length!==2||!z[0]||!z[1]){log("cookie_format_invalid");return null}
+    const k=await hk(env);
+    if(!await crypto.subtle.verify("HMAC",k,un64(z[1]),E.encode(z[0]))){log("signature_invalid");return null}
+    const p=JSON.parse(D.decode(un64(z[0])));
+    if(!p.exp||p.exp<=Date.now()){log("session_expired");return null}
+    log("session_valid");
+    return p;
+  }catch(e){log("session_parse_or_crypto_error");return null}
+}
 const ck=v=>"mp4="+v+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400";
 const clear="mp4=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0";
 const out=(x,s,c)=>new Response(JSON.stringify(x),{status:s||200,headers:{"Content-Type":"application/json","Cache-Control":"no-store",...(c?{"Set-Cookie":c}:{})}});
