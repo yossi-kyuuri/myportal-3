@@ -9,7 +9,51 @@ const ck=v=>"mp4="+v+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400
 const clear="mp4=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0";
 const out=(x,s,c)=>new Response(JSON.stringify(x),{status:s||200,headers:{"Content-Type":"application/json","Cache-Control":"no-store",...(c?{"Set-Cookie":c}:{})}});
 const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
-async function ph(p,s){const k=await crypto.subtle.importKey("raw",E.encode(p),"PBKDF2",false,["deriveBits"]);return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:s,iterations:210000,hash:"SHA-256"},k,256))}
+const tname=v=>v===null?"null":(v?.constructor?.name||typeof v);
+const diagLog=(path,stage,extra={})=>console.error("[MyPortal diagnostic]",{path,method:"POST",stage,...extra});
+async function ph(p,s,path="unknown"){
+  diagLog(path,"hash_inputs",{
+    pwType:typeof p,
+    saltType:tname(s),
+    saltIsBufferSource:s instanceof Uint8Array||s instanceof ArrayBuffer||ArrayBuffer.isView(s),
+    saltByteLength:s&&typeof s.byteLength==="number"?s.byteLength:null,
+    encType:tname(E),
+    subtleType:typeof crypto.subtle
+  });
+  let keyData;
+  try{keyData=E.encode(p)}catch(e){diagLog(path,"password_hash_encode",{errorName:e?.name,errorMessage:String(e?.message??"").slice(0,200)});throw e}
+  let k;
+  try{k=await crypto.subtle.importKey("raw",keyData,"PBKDF2",false,["deriveBits"])}catch(e){diagLog(path,"password_hash_importKey",{errorName:e?.name,errorMessage:String(e?.message??"").slice(0,200)});throw e}
+  let bits;
+  try{bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:s,iterations:210000,hash:"SHA-256"},k,256)}catch(e){diagLog(path,"password_hash_deriveBits",{errorName:e?.name,errorMessage:String(e?.message??"").slice(0,200)});throw e}
+  return b64(bits);
+}
+async function pbkdf2SelfTest(){
+  const t0=Date.now();
+  const fixedPw="selftest-not-a-user";
+  const fixedSalt=new Uint8Array([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]);
+  const result={stage:"pbkdf2_selftest"};
+  try{
+    const key=await crypto.subtle.importKey("raw",E.encode(fixedPw),"PBKDF2",false,["deriveBits"]);
+    result.importKey="ok";
+    try{
+      const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:fixedSalt,iterations:210000,hash:"SHA-256"},key,256);
+      result.deriveBits="ok";
+      result.derivedByteLength=bits.byteLength;
+    }catch(e){
+      result.deriveBits="failed";
+      result.errorName=e?.name;
+      result.errorMessage=String(e?.message??"").slice(0,200);
+    }
+  }catch(e){
+    result.importKey="failed";
+    result.errorName=e?.name;
+    result.errorMessage=String(e?.message??"").slice(0,200);
+  }
+  result.wallClockElapsedMs=Date.now()-t0;
+  console.error("[MyPortal diagnostic]",result);
+  return result;
+}
 async function read(r){try{return await r.json()}catch{return null}}
 function safe(raw){try{const u=new URL(raw),h=u.hostname.toLowerCase();if(u.protocol!=="https:"||u.username||u.password||h==="localhost"||h.endsWith(".local")||h==="127.0.0.1"||h==="169.254.169.254"||/^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u}catch{return null}}
 async function me(req,env){const s=await sess(req,env);if(!s)return null;if(s.role==="admin")return s;const u=await env.DB.prepare("SELECT id,username,blocked FROM users WHERE id=?").bind(s.id).first();return u&&!u.blocked?{...s,username:u.username}:null}
@@ -19,6 +63,7 @@ async function limited(env,req,k){const ip=(req.headers.get("CF-Connecting-IP")|
 export async function onRequest({request,env}){const p=new URL(request.url).pathname.replace(/^\/api\/v4\/?/,""),m=request.method;let stage="request";try{
 if(!env.DB)return J({error:"D1 binding DB is missing"},500);
 if(m!=="GET"&&request.headers.get("Origin")!==new URL(request.url).origin)return J({error:"Origin check failed"},403);
+if(p==="__diag/pbkdf2"&&m==="GET"){if(env.DEBUG!=="1"||env.CF_PAGES_BRANCH!=="myportal-4.0")return J({error:"Not found"},404);return J(await pbkdf2SelfTest())}
 if(p==="register"&&m==="POST"){
 stage="register_read";
 const b=await read(request),n=String(b?.username||"").trim(),pw=String(b?.password||"");
@@ -28,7 +73,7 @@ if(!await limited(env,request,"register"))return J({error:"試行回数制限で
 const s=rnd(16);
 stage="register_password_hash";
 const hashStarted=performance.now();
-const h=await ph(pw,s);
+const h=await ph(pw,s,"register");
 console.log("[MyPortal diagnostic]",{stage:"register_password_hash_complete",elapsedMs:Math.round(performance.now()-hashStarted)});
 stage="register_database_insert";
 let r;
@@ -50,7 +95,7 @@ return J({error:"登録情報は保存されましたが、ログイン状態を
 }
 }
 if(p==="login"&&m==="POST"){stage="login_read";const b=await read(request);if(b?.role==="admin"){if(!await limited(env,request,"admin"))return J({error:"試行回数制限です"},429);const a=E.encode(String(b.password||"")),z=E.encode(env.ADMIN_KEY||"");let d=a.length^z.length;for(let i=0;i<Math.max(a.length,z.length);i++)d|=(a[i]||0)^(z[i]||0);if(!z.length||d)return J({error:"管理者認証に失敗しました"},401);return out({ok:true},200,ck(await issue(env,{id:"admin",role:"admin"})))}
-stage="login_rate_limit";if(!await limited(env,request,"login"))return J({error:"試行回数制限です"},429);stage="login_user_lookup";const u=await env.DB.prepare("SELECT * FROM users WHERE username=?").bind(String(b?.username||"").trim()).first();if(!u||u.blocked)return J({error:"ログインできません"},401);stage="login_password_hash";const loginHashStarted=performance.now();const loginHash=await ph(String(b?.password||""),un64(u.salt));console.log("[MyPortal diagnostic]",{stage:"login_password_hash_complete",elapsedMs:Math.round(performance.now()-loginHashStarted)});if(loginHash!==u.password_hash)return J({error:"ログインできません"},401);stage="login_session_issue";return out({ok:true},200,ck(await issue(env,{id:u.id,role:"user"})))}
+stage="login_rate_limit";if(!await limited(env,request,"login"))return J({error:"試行回数制限です"},429);stage="login_user_lookup";const u=await env.DB.prepare("SELECT * FROM users WHERE username=?").bind(String(b?.username||"").trim()).first();if(!u||u.blocked)return J({error:"ログインできません"},401);stage="login_password_hash";const loginHashStarted=performance.now();const loginHash=await ph(String(b?.password||""),un64(u.salt),"login");console.log("[MyPortal diagnostic]",{stage:"login_password_hash_complete",elapsedMs:Math.round(performance.now()-loginHashStarted)});if(loginHash!==u.password_hash)return J({error:"ログインできません"},401);stage="login_session_issue";return out({ok:true},200,ck(await issue(env,{id:u.id,role:"user"})))}
 if(p==="logout"&&m==="POST")return out({ok:true},200,clear);
 if(p==="me"&&m==="GET"){const x=await me(request,env);return J(x?{loggedIn:true,username:x.username||"管理者",role:x.role}:{loggedIn:false})}
 if(p==="sites"&&m==="GET"){if(!await me(request,env))return J({error:"ログインしてください"},401);const x=await env.DB.prepare("SELECT l.id,l.title,l.url,l.category,l.description,COALESCE(s.preview_enabled,1) preview_enabled FROM links l LEFT JOIN link_settings s ON s.link_id=l.id ORDER BY l.title").all();return J(x.results||[])}
