@@ -54,6 +54,9 @@ async function pbkdf2SelfTest(){
   console.error("[MyPortal diagnostic]",result);
   return result;
 }
+// Temporary PBKDF2 diagnostic guard: Preview branch + authenticated admin only.
+const __diagState={count:0,lastAt:0};
+function __diagAllowed(){const now=Date.now();if(__diagState.count>=3||now-__diagState.lastAt<5000)return false;__diagState.count++;__diagState.lastAt=now;return true}
 async function read(r){try{return await r.json()}catch{return null}}
 function safe(raw){try{const u=new URL(raw),h=u.hostname.toLowerCase();if(u.protocol!=="https:"||u.username||u.password||h==="localhost"||h.endsWith(".local")||h==="127.0.0.1"||h==="169.254.169.254"||/^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u}catch{return null}}
 async function me(req,env){const s=await sess(req,env);if(!s)return null;if(s.role==="admin")return s;const u=await env.DB.prepare("SELECT id,username,blocked FROM users WHERE id=?").bind(s.id).first();return u&&!u.blocked?{...s,username:u.username}:null}
@@ -63,7 +66,7 @@ async function limited(env,req,k){const ip=(req.headers.get("CF-Connecting-IP")|
 export async function onRequest({request,env}){const p=new URL(request.url).pathname.replace(/^\/api\/v4\/?/,""),m=request.method;let stage="request";try{
 if(!env.DB)return J({error:"D1 binding DB is missing"},500);
 if(m!=="GET"&&request.headers.get("Origin")!==new URL(request.url).origin)return J({error:"Origin check failed"},403);
-if(p==="__diag/pbkdf2"&&m==="GET"){if(env.DEBUG!=="1"||env.CF_PAGES_BRANCH!=="myportal-4.0")return J({error:"Not found"},404);return J(await pbkdf2SelfTest())}
+if(p==="__diag/pbkdf2"){if(m!=="GET")return J({error:"Method Not Allowed"},405);if(env.CF_PAGES_BRANCH!=="myportal-4.0")return J({error:"Not found"},404);if(!await isAdmin(request,env))return J({error:"管理者認証が必要です"},401);if(!__diagAllowed())return J({error:"diag_rate_limited"},429);return J(await pbkdf2SelfTest())}
 if(p==="register"&&m==="POST"){
 stage="register_read";
 const b=await read(request),n=String(b?.username||"").trim(),pw=String(b?.password||"");
