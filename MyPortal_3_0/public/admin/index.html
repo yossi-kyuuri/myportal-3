@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyPortal 管理画面</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #f5f6fa;
+    margin: 0;
+    padding: 25px;
+}
+main { max-width: 700px; margin: auto; }
+section {
+    background: white;
+    padding: 22px;
+    margin-top: 20px;
+    border-radius: 12px;
+}
+input, textarea {
+    width: 100%;
+    padding: 12px;
+    margin: 8px 0 15px;
+    box-sizing: border-box;
+}
+button {
+    padding: 12px 18px;
+    background: #5268df;
+    color: white;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+}
+.delete { background: #c03945; }
+</style>
+</head>
+<body>
+
+<main>
+<a href="/">← トップページ</a>
+<h1>管理画面</h1>
+
+<p>
+Cloudflare Accessでこのページと管理APIを
+管理者限定にしてください。
+</p>
+
+<section>
+<h2>サイト登録</h2>
+
+<form id="form">
+<label>サイト名</label>
+<input name="title" required maxlength="80">
+
+<label>URL</label>
+<input name="url" type="url" required>
+
+<label>カテゴリ</label>
+<input name="category" value="その他">
+
+<label>説明</label>
+<textarea name="description" maxlength="240"></textarea>
+
+<button>登録する</button>
+</form>
+
+<p id="message"></p>
+</section>
+
+<section>
+<h2>登録済みサイト</h2>
+<div id="list">読み込み中...</div>
+</section>
+</main>
+
+<script>
+const message = document.querySelector("#message");
+
+const escapeHTML = value =>
+    String(value ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[c]);
+
+async function refresh() {
+    const response = await fetch("/api/links");
+    const data = await response.json();
+
+    document.querySelector("#list").innerHTML =
+        data.map(x => `
+            <div style="padding:12px;border-bottom:1px solid #ddd">
+                <b>${escapeHTML(x.title)}</b>
+                <p>${escapeHTML(x.url)}</p>
+                <button class="delete"
+                    data-id="${Number(x.id)}">削除</button>
+            </div>
+        `).join("") || "登録なし";
+
+    document.querySelectorAll("[data-id]").forEach(button => {
+        button.onclick = () => deleteLink(Number(button.dataset.id));
+    });
+}
+
+document.querySelector("#form").onsubmit = async event => {
+    event.preventDefault();
+
+    const body = Object.fromEntries(
+        new FormData(event.target)
+    );
+
+    const response = await fetch("/api/admin/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+    });
+
+    const result = await response.json();
+
+    message.textContent =
+        result.ok ? "登録しました。" :
+        result.error || "登録できませんでした。";
+
+    if (response.ok) {
+        event.target.reset();
+        refresh();
+    }
+};
+
+async function deleteLink(id) {
+    if (!confirm("削除しますか？")) return;
+
+    const response = await fetch("/api/admin/links", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id })
+    });
+
+    const result = await response.json();
+
+    message.textContent =
+        result.ok ? "削除しました。" :
+        result.error || "削除できませんでした。";
+
+    refresh();
+}
+
+refresh();
+</script>
+</body>
+</html>

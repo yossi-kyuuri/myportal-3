@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyPortal 3.0</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f6f7fb;
+    color: #222;
+}
+
+header {
+    background: white;
+    padding: 18px 5%;
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 1px solid #ddd;
+}
+
+.logo {
+    font-size: 23px;
+    font-weight: bold;
+}
+
+.logo span { color: #5268df; }
+
+main {
+    max-width: 1000px;
+    margin: 40px auto;
+    padding: 20px;
+}
+
+.hero { text-align: center; }
+
+h1 { font-size: 36px; }
+
+.search {
+    max-width: 650px;
+    margin: 25px auto;
+}
+
+.search input {
+    width: 100%;
+    padding: 16px;
+    border: 1px solid #ddd;
+    border-radius: 12px;
+    font-size: 16px;
+}
+
+.filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: center;
+    margin: 25px;
+}
+
+.filters button {
+    border: 0;
+    background: #e7eaff;
+    padding: 10px 16px;
+    border-radius: 20px;
+    cursor: pointer;
+}
+
+.filters button.active {
+    background: #5268df;
+    color: white;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+}
+
+.card {
+    background: white;
+    border: 1px solid #e5e7ef;
+    padding: 20px;
+    border-radius: 14px;
+}
+
+.card h2 { font-size: 19px; }
+
+.card p {
+    color: #687083;
+    font-size: 14px;
+}
+
+.card a {
+    color: #5268df;
+    text-decoration: none;
+    font-weight: bold;
+}
+
+@media(max-width: 500px) {
+    h1 { font-size: 28px; }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <div class="logo">My<span>Portal</span> 3.0</div>
+    <a href="/admin/">管理者</a>
+</header>
+
+<main>
+
+<section class="hero">
+    <h1>サイトポータル</h1>
+    <p>登録されたサイトを検索できます。</p>
+
+    <div class="search">
+        <input id="search" placeholder="サイトを検索">
+    </div>
+</section>
+
+<div id="filters" class="filters"></div>
+<div id="grid" class="grid">読み込み中...</div>
+
+</main>
+
+<script>
+let links = [];
+let category = "すべて";
+
+const escapeHTML = value =>
+    String(value ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[c]);
+
+async function loadLinks() {
+    try {
+        const response = await fetch("/api/links");
+
+        if (!response.ok) throw Error();
+
+        links = await response.json();
+        render();
+    } catch {
+        document.querySelector("#grid").textContent =
+            "サイト一覧を取得できませんでした。";
+    }
+}
+
+function render() {
+    const query =
+        document.querySelector("#search").value.toLowerCase();
+
+    const categories = [
+        "すべて",
+        ...new Set(links.map(x => x.category || "その他"))
+    ];
+
+    document.querySelector("#filters").innerHTML =
+        categories.map(c =>
+            `<button class="${c === category ? "active" : ""}"
+                data-category="${escapeHTML(c)}">
+                ${escapeHTML(c)}
+            </button>`
+        ).join("");
+
+    document.querySelectorAll("[data-category]").forEach(button => {
+        button.onclick = () => {
+            category = button.dataset.category;
+            render();
+        };
+    });
+
+    const filtered = links.filter(x =>
+        (category === "すべて" || x.category === category) &&
+        [x.title, x.description, x.category]
+            .join(" ")
+            .toLowerCase()
+            .includes(query)
+    );
+
+    document.querySelector("#grid").innerHTML =
+        filtered.map(x => `
+            <article class="card">
+                <small>${escapeHTML(x.category)}</small>
+                <h2>${escapeHTML(x.title)}</h2>
+                <p>${escapeHTML(x.description)}</p>
+                <a href="${escapeHTML(x.url)}"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                   サイトを開く ↗
+                </a>
+            </article>
+        `).join("") || "該当するサイトはありません。";
+}
+
+document.querySelector("#search")
+    .addEventListener("input", render);
+
+loadLinks();
+</script>
+
+</body>
+</html>
