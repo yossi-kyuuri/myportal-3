@@ -4,4 +4,7 @@ CREATE TABLE IF NOT EXISTS allowed_hosts(hostname TEXT PRIMARY KEY,created_at TE
 CREATE TABLE IF NOT EXISTS link_settings(link_id INTEGER PRIMARY KEY,preview_enabled INTEGER NOT NULL DEFAULT 1,FOREIGN KEY(link_id) REFERENCES links(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS auth_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,ip TEXT NOT NULL,kind TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT(datetime('now')));
 CREATE INDEX IF NOT EXISTS idx_auth_attempts ON auth_attempts(ip,kind,created_at);
-INSERT OR IGNORE INTO allowed_hosts(hostname) SELECT lower(replace(replace(url,'https://',''),'http://','')) FROM links WHERE url LIKE 'https://%';
+-- Seed hostnames from existing HTTPS links without changing or deleting link records.
+INSERT OR IGNORE INTO allowed_hosts(hostname)
+SELECT lower(substr(rest,1,CASE WHEN instr(rest,'/')=0 THEN length(rest) ELSE instr(rest,'/')-1 END))
+FROM (SELECT substr(url,9) AS rest FROM links WHERE url LIKE 'https://%');
