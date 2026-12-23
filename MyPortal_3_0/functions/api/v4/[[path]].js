@@ -70,7 +70,7 @@ if(p==="__diag/pbkdf2"){if(m!=="GET")return J({error:"Method Not Allowed"},405);
 if(p==="register"&&m==="POST"){
 stage="register_read";
 const b=await read(request),n=String(b?.username||"").trim(),pw=String(b?.password||"");
-if(!/^[A-Za-z0-9_-]{3,24}$/.test(n)||pw.length<10||pw.length>128)return J({error:"ユーザー名は英数字等3〜24文字、パスワードは10〜128文字です"},400);
+if(!/^[A-Za-z0-9_-]{3,24}$/.test(n)||pw.length<8||pw.length>128)return J({error:"ユーザー名は英数字等3〜24文字、パスワードは8〜128文字です"},400);
 stage="register_rate_limit";
 if(!await limited(env,request,"register"))return J({error:"試行回数制限です"},429);
 const s=rnd(16);
