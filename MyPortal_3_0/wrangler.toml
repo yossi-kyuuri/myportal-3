@@ -2,7 +2,16 @@ name = "myportal-3"
 compatibility_date = "2026-12-23"
 pages_build_output_dir = "./public"
 
+# Production binding (keep the existing production database unchanged).
 [[d1_databases]]
 binding = "DB"
 database_name = "myportal-db"
 database_id = "28f81e25-16ca-4136-bc4c-da09489e2f0c"
+
+# Cloudflare Pages Preview deployments use this environment-specific binding.
+[env.preview]
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "myportal-preview-db"
+database_id = "a9823917-74de-4c85-9e29-3ea69e7776af"
